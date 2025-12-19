@@ -1,0 +1,469 @@
+// package main
+
+// import (
+//     "encoding/json"
+//     "fmt"
+
+//     "github.com/hyperledger/fabric-contract-api-go/contractapi"
+// )
+
+// type SmartContract struct {
+//     contractapi.Contract
+// }
+
+// type User struct {
+//     ID   string `json:"ID"`
+//     Name string `json:"Name"`
+//     Role string `json:"Role"` // e.g., Manufacturer, Wholeseller, Retailer, Buyer, Courier
+// }
+
+// type Product struct {
+//     ID          string `json:"ID"`
+//     Name        string `json:"Name"`
+//     Description string `json:"Description"`
+//     Owner       string `json:"Owner"`
+//     Status      string `json:"Status"`
+//     Quantity    int    `json:"Quantity"`
+// }
+
+// type Order struct {
+//     OrderID   string `json:"OrderID"`
+//     ProductID string `json:"ProductID"`
+//     Quantity  int    `json:"Quantity"`
+//     Buyer     string `json:"Buyer"`
+//     Seller    string `json:"Seller"`
+//     Status    string `json:"Status"`
+// }
+
+// func (s *SmartContract) RegisterUser(ctx contractapi.TransactionContextInterface, id, name, role string) error {
+//    // role = strings.ToLower(role) // only ToLower, no TrimSpace
+
+//     key := "user_" + id
+//     exists, err := ctx.GetStub().GetState(key)
+//     if err != nil {
+//         return err
+//     }
+//     if exists != nil {
+//         return fmt.Errorf("User %s already exists", id)
+//     }
+
+//     user := User{
+//         ID:   id,
+//         Name: name,
+//         Role: role,
+//     }
+
+//     userJSON, err := json.Marshal(user)
+//     if err != nil {
+//         return err
+//     }
+
+//     return ctx.GetStub().PutState(key, userJSON)
+// }
+
+// func (s *SmartContract) CreateProduct(ctx contractapi.TransactionContextInterface, creatorID, id, name, description, owner, status string, quantity int) error {
+
+//     creatorBytes, err := ctx.GetStub().GetState("user_" + creatorID)
+//     if err != nil {
+//         return err
+//     }
+//     if creatorBytes == nil {
+//         return fmt.Errorf("Creator %s does not exist", creatorID)
+//     }
+
+//     var creator User
+//     err = json.Unmarshal(creatorBytes, &creator)
+//     if err != nil {
+//         return err
+//     }
+
+//     if creator.Role != "manufacturer" {
+//         return fmt.Errorf("Only manufacturers can create products")
+//     }
+
+//     // check duplicate product (global single-key)
+//     existing, err := ctx.GetStub().GetState("product_" + id)
+//     if err != nil {
+//         return err
+//     }
+//     if existing != nil {
+//         return fmt.Errorf("Product %s already exists", id)
+//     }
+
+//     product := Product{
+//         ID:          id,
+//         Name:        name,
+//         Description: description,
+//         Owner:       owner,
+//         Status:      status,
+//         Quantity:    quantity,
+//     }
+
+//     productJSON, err := json.Marshal(product)
+//     if err != nil {
+//         return err
+//     }
+
+//     return ctx.GetStub().PutState("product_"+id, productJSON)
+// }
+
+// // GetProduct: verify requester exists and has allowed role, fetch global product only
+// func (s *SmartContract) GetProduct(ctx contractapi.TransactionContextInterface, requesterId, id string) (*Product, error) {
+
+//     requesterBytes, err := ctx.GetStub().GetState("user_" + requesterId)
+//     if err != nil {
+//         return nil, err
+//     }
+//     if requesterBytes == nil {
+//         return nil, fmt.Errorf("Requester %s does not exist", requesterId)
+//     }
+
+//     var requester User
+//     err = json.Unmarshal(requesterBytes, &requester)
+//     if err != nil {
+//         return nil, err
+//     }
+
+//     role := requester.Role
+//     if role != "manufacturer" && role != "wholeseller" && role != "retailer" && role != "buyer" && role != "courier" {
+//         return nil, fmt.Errorf("Unauthorized access to product information")
+//     }
+
+//     // Only global product key is used (product_<id>)
+//     productJSON, err := ctx.GetStub().GetState("product_" + id)
+//     if err != nil {
+//         return nil, err
+//     }
+//     if productJSON == nil {
+//         return nil, fmt.Errorf("Product %s does not exist", id)
+//     }
+
+//     var product Product
+//     err = json.Unmarshal(productJSON, &product)
+//     if err != nil {
+//         return nil, err
+//     }
+//     return &product, nil
+// }
+
+// func (s *SmartContract) GetAllProducts(ctx contractapi.TransactionContextInterface, requesterId string) ([]*Product, error) {
+
+//     requesterBytes, err := ctx.GetStub().GetState("user_" + requesterId)
+//     if err != nil {
+//         return nil, err
+//     }
+//     if requesterBytes == nil {
+//         return nil, fmt.Errorf("Requester %s does not exist", requesterId)
+//     }
+
+//     var requester User
+//     err = json.Unmarshal(requesterBytes, &requester)
+//     if err != nil {
+//         return nil, err
+//     }
+
+//     role := requester.Role
+//     if role != "manufacturer" && role != "wholeseller" && role != "retailer" && role != "buyer" && role != "courier" {
+//         return nil, fmt.Errorf("Unauthorized access to product information")
+//     }
+
+//     resultIterator, err := ctx.GetStub().GetStateByRange("product_", "product_~")
+//     if err != nil {
+//         return nil, err
+//     }
+//     defer resultIterator.Close()
+
+//     var products []*Product
+//     for resultIterator.HasNext() {
+//         queryResponse, err := resultIterator.Next()
+//         if err != nil {
+//             return nil, err
+//         }
+//         var product Product
+//         err = json.Unmarshal(queryResponse.Value, &product)
+//         if err != nil {
+//             return nil, err
+//         }
+//         products = append(products, &product)
+//     }
+//     return products, nil
+// }
+
+
+// func (s *SmartContract) CreateOrder(ctx contractapi.TransactionContextInterface, callerId, orderID, productID string, quantity int, buyer, seller, status string) error {
+
+//     callerBytes, err := ctx.GetStub().GetState("user_" + callerId)
+//     if err != nil {
+//         return err
+//     }
+//     if callerBytes == nil {
+//         return fmt.Errorf("Caller %s does not exist", callerId)
+//     }
+
+//     var caller User
+//     err = json.Unmarshal(callerBytes, &caller)
+//     if err != nil {
+//         return err
+//     }
+
+//     callerRole := caller.Role
+//     if callerRole != "wholeseller" && callerRole != "retailer" && callerRole != "buyer" {
+//         return fmt.Errorf("Unauthorized access to create order")
+//     }
+
+//     if caller.ID != buyer {
+//         return fmt.Errorf("Caller must be the buyer to create an order")
+//     }
+
+//     // ensure seller exists
+//     sellerBytes, err := ctx.GetStub().GetState("user_" + seller)
+//     if err != nil {
+//         return err
+//     }
+//     if sellerBytes == nil {
+//         return fmt.Errorf("Seller %s does not exist", seller)
+//     }
+
+//     prodBytes, err := ctx.GetStub().GetState("product_" + productID)
+//     if err != nil {
+//         return err
+//     }
+//     if prodBytes == nil {
+//         return fmt.Errorf("Product %s does not exist", productID)
+//     }
+//     var prod Product
+//     if err := json.Unmarshal(prodBytes, &prod); err != nil {
+//         return err
+//     }
+//     if prod.Owner != seller {
+//         return fmt.Errorf("Seller %s is not the owner of product %s", seller, productID)
+//     }
+
+//     order := Order{
+//         OrderID:   orderID,
+//         ProductID: productID,
+//         Quantity:  quantity,
+//         Buyer:     buyer,
+//         Seller:    seller,
+//         Status:    status,
+//     }
+
+//     orderJSON, err := json.Marshal(order)
+//     if err != nil {
+//         return err
+//     }
+
+//     return ctx.GetStub().PutState("order_"+orderID, orderJSON)
+// }
+
+// // UpdateOrderStatus: only seller can update
+// func (s *SmartContract) UpdateOrderStatus(ctx contractapi.TransactionContextInterface, callerId, orderID, status string) error {
+
+//     orderBytes, err := ctx.GetStub().GetState("order_" + orderID)
+//     if err != nil {
+//         return err
+//     }
+//     if orderBytes == nil {
+//         return fmt.Errorf("Order %s does not exist", orderID)
+//     }
+
+//     var order Order
+//     err = json.Unmarshal(orderBytes, &order)
+//     if err != nil {
+//         return err
+//     }
+//     if callerId != order.Seller {
+//         return fmt.Errorf("Only the seller can update the order status")
+//     }
+
+//     order.Status = status
+
+//     updatedOrderBytes, err := json.Marshal(order)
+//     if err != nil {
+//         return err
+//     }
+
+//     return ctx.GetStub().PutState("order_"+orderID, updatedOrderBytes)
+// }
+
+
+// func (s *SmartContract) UpdateStock(ctx contractapi.TransactionContextInterface, callerId, orderID string) error {
+//     // read order
+//     orderBytes, err := ctx.GetStub().GetState("order_" + orderID)
+//     if err != nil {
+//         return err
+//     }
+//     if orderBytes == nil {
+//         return fmt.Errorf("Order %s does not exist", orderID)
+//     }
+
+//     var order Order
+//     err = json.Unmarshal(orderBytes, &order)
+//     if err != nil {
+//         return err
+//     }
+
+//     // read global product
+//     productKey := "product_" + order.ProductID
+//     productBytes, err := ctx.GetStub().GetState(productKey)
+//     if err != nil {
+//         return err
+//     }
+//     if productBytes == nil {
+//         return fmt.Errorf("Product %s does not exist", order.ProductID)
+//     }
+
+//     var product Product
+//     err = json.Unmarshal(productBytes, &product)
+//     if err != nil {
+//         return err
+//     }
+
+//     // seller must be owner in the global record
+//     if product.Owner != order.Seller {
+//         return fmt.Errorf("Only the owner of product can update the stock (product owner: %s, caller: %s)", product.Owner, order.Seller)
+//     }
+
+//     // check stock
+//     if product.Quantity < order.Quantity {
+//         return fmt.Errorf("Insufficient stock for product %s", product.ID)
+//     }
+
+//     // reduce global stock
+//     product.Quantity -= order.Quantity
+
+//     updatedProductBytes, err := json.Marshal(product)
+//     if err != nil {
+//         return err
+//     }
+
+//     // store updated global product
+//     err = ctx.GetStub().PutState(productKey, updatedProductBytes)
+//     if err != nil {
+//         return err
+//     }
+
+    
+//     return nil
+// }
+
+// //  manufacturer sees all; buyer sees own; sellers see their orders
+// func (s *SmartContract) GetAllOrders(ctx contractapi.TransactionContextInterface, callerId string) ([]*Order, error) {
+
+//     callerBytes, err := ctx.GetStub().GetState("user_" + callerId)
+//     if err != nil {
+//         return nil, err
+//     }
+//     if callerBytes == nil {
+//         return nil, fmt.Errorf("Caller %s does not exist", callerId)
+//     }
+
+//     var caller User
+//     err = json.Unmarshal(callerBytes, &caller)
+//     if err != nil {
+//         return nil, err
+//     }
+
+//     role := caller.Role
+//     if role != "manufacturer" && role != "buyer" && role != "wholeseller" && role != "retailer" && role != "courier" {
+//         return nil, fmt.Errorf("Only participants with valid roles can view orders")
+//     }
+
+//     resultIterator, err := ctx.GetStub().GetStateByRange("order_", "order_~")
+//     if err != nil {
+//         return nil, err
+//     }
+//     defer resultIterator.Close()
+
+//     var orders []*Order
+//     for resultIterator.HasNext() {
+//         queryResponse, err := resultIterator.Next()
+//         if err != nil {
+//             return nil, err
+//         }
+//         var order Order
+//         err = json.Unmarshal(queryResponse.Value, &order)
+//         if err != nil {
+//             return nil, err
+//         }
+
+//         if role == "manufacturer" ||
+//             (role == "buyer" && order.Buyer == callerId) ||
+//             ((role == "wholeseller" || role == "retailer") && order.Seller == callerId) {
+//             orders = append(orders, &order)
+//         }
+//     }
+//     return orders, nil
+// }
+
+// func (s *SmartContract) GetOrder(ctx contractapi.TransactionContextInterface, callerId, orderID string) (*Order, error) {
+//     callerBytes, err := ctx.GetStub().GetState("user_" + callerId)
+//     if err != nil {
+//         return nil, err
+//     }
+//     if callerBytes == nil {
+//         return nil, fmt.Errorf("Caller %s does not exist", callerId)
+//     }
+
+//     var caller User
+//     err = json.Unmarshal(callerBytes, &caller)
+//     if err != nil {
+//         return nil, err
+//     }
+
+//     role := caller.Role
+//     if role != "manufacturer" && role != "buyer" && role != "wholeseller" && role != "retailer" && role != "courier" {
+//         return nil, fmt.Errorf("Only participants with valid roles can view orders")
+//     }
+
+//     orderJSON, err := ctx.GetStub().GetState("order_" + orderID)
+//     if err != nil {
+//         return nil, err
+//     }
+//     if orderJSON == nil {
+//         return nil, fmt.Errorf("Order %s does not exist", orderID)
+//     }
+
+//     var order Order
+//     err = json.Unmarshal(orderJSON, &order)
+//     if err != nil {
+//         return nil, err
+//     }
+
+//     if role == "manufacturer" || (role == "buyer" && order.Buyer == callerId) ||
+//         ((role == "wholeseller" || role == "retailer") && order.Seller == callerId) {
+//         return &order, nil
+//     }
+
+//     return nil, fmt.Errorf("Access denied: You don't have permission to view this order")
+// }
+
+// // GetUser: unchanged
+// func (s *SmartContract) GetUser(ctx contractapi.TransactionContextInterface, id string) (*User, error) {
+//     userJSON, err := ctx.GetStub().GetState("user_" + id)
+//     if err != nil {
+//         return nil, err
+//     }
+//     if userJSON == nil {
+//         return nil, fmt.Errorf("User %s does not exist", id)
+//     }
+
+//     var user User
+//     err = json.Unmarshal(userJSON, &user)
+//     if err != nil {
+//         return nil, err
+//     }
+//     return &user, nil
+// }
+
+// func main() {
+//     chaincode, err := contractapi.NewChaincode(new(SmartContract))
+//     if err != nil {
+//         fmt.Printf("Error create supply chain chaincode: %s", err.Error())
+//         return
+//     }
+
+//     if err := chaincode.Start(); err != nil {
+//         fmt.Printf("Error starting supply chain chaincode: %s", err.Error())
+//     }
+// }

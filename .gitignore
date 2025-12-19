@@ -1,0 +1,33 @@
+# Fabric Samples (Large directory to exclude)
+fabric-samples/
+fabric-sample/
+
+# Dependencies
+node_modules/
+vendor/
+
+# Environment Variables
+.env
+.env.local
+
+# Build Artifacts
+dist/
+build/
+coverage/
+
+# Mac System Files
+.DS_Store
+
+# Hyperledger Fabric Wallet
+wallet/
+keystore/
+
+# IDE/Editor
+.vscode/
+.idea/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

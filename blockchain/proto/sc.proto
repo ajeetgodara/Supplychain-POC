@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package supplychain;
+
+message User {
+    string ID = 1;
+    string Name = 2;
+    string Role = 3;
+}
+
+message Product {
+    string ID = 1;
+    string Name = 2;
+    string Description = 3;
+    string Owner = 4;
+    string Status = 5;
+    int Quantity = 6;
+}
+
+message Order {
+    string OrderID = 1;
+    string ProductID = 2;
+    int Quantity = 3;
+    string Buyer = 4;
+    string Seller = 5;
+    string Status = 6;
+    string Courier = 7;
+}
+
+message GetUserRequest {
+    string ID = 1;
+}
+
+message RegisterUserRequest{
+    string name = 1;
+    string role = 2;
+}
+
+message CreateProductRequest {
+    string creatorID = 1;
+    string productID = 2;
+    string name = 3;
+    string description = 4;
+    string owner = 5;
+    string status = 6;
+    int quantity = 7;
+}
+
+message GetAllProductsRequest {
+    string requesterID = 1;
+}
+
+message CreateOrderRequest {
+    string orderID = 1;
+    string callerID = 2;
+    string productID = 3;
+    string buyerID = 4;
+    string sellerID = 5;
+    int quantity = 6;
+}
+
+message AssignCourierRequest {
+    string callerID = 1;
+    string orderID = 2;
+    string courierID = 3;
+}
+
+message ConfirmDeliveryRequest {
+    string callerID = 1;
+    string orderID = 2;
+    string status = 3;
+}
+
+message GetAllOrdersRequest {
+    string callerID = 1;
+
+}
+
+message GetOrderRequest {
+    string callerID = 1;
+    string orderID = 2;
+}
+
+message GetMyStockRequest {
+    string callerID = 1;
+}
+
+|~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
+|  //Responses                    |
+|~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~|
+
+// Generic empty response (for functions returning only success/failure)
+message Empty {}
+
+message GetUserResponse {
+    User user = 1;
+}
+
+message RegisterUserResponse {
+    string id = 1;
+}
+
+message CreateProductResponse {
+    string productID = 1;
+}
+
+message GetAllProductsResponse {
+    repeated Product products = 1;
+}
+
+message CreateOrderResponse {
+    string orderID = 1;
+}
+
+message GetAllOrdersResponse {
+    repeated Order orders = 1;
+}
+message GetOrderResponse {
+    Order order = 1;
+}
+
+message GetMyStockResponse {
+    repeated Product products = 1;
+}
+
+
+//------------- Services ----------------
+
+service SupplyChainService {
+
+    rpc GetUser(GetUserRequest) returns (GetUserResponse);
+
+    rpc RegisterUser(RegisterUserRequest) returns (RegisterUserResponse);
+
+    rpc CreateProduct(CreateProductRequest) returns (CreateProductResponse);
+
+    rpc GetAllProducts(GetAllProductsRequest) returns (GetAllProductsResponse);
+
+    rpc CreateOrder(CreateOrderRequest) returns (CreateOrderResponse);
+
+    rpc AssignCourier(AssignCourierRequest) returns (Empty);
+
+    rpc ConfirmDelivery(ConfirmDeliveryRequest) returns (Empty);
+
+    rpc GetAllOrders(GetAllOrdersRequest) returns (GetAllOrdersResponse);
+
+    rpc GetOrder(GetOrderRequest) returns (GetOrderResponse);
+
+    rpc GetMyStock(GetMyStockRequest) returns (GetMyStockResponse);
+
+}
+
+
+
+
+
+
+
+
+

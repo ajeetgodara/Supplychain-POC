@@ -1,0 +1,350 @@
+// const express = require('express');
+// const bodyParser = require('body-parser');
+// const FabricCAServices = require('fabric-ca-client');
+// const fs = require('fs');
+// const path = require('path');
+// const { Gateway, Wallets } = require('fabric-network');
+
+// const app = express();
+// app.use(bodyParser.json());
+
+// // CONFIG (set via env or edit here)
+// const CCP_PATH = process.env.CCP_PATH || path.resolve(__dirname, 'connection-org1.json'); // connection profile (JSON)
+// const WALLET_PATH = process.env.WALLET_PATH || path.resolve(__dirname, 'wallet'); // wallet directory
+// const IDENTITY_LABEL = process.env.IDENTITY_LABEL || 'admin'; // identity label enrolled in wallet
+// const CHANNEL_NAME = process.env.CHANNEL_NAME || 'vijaykumar';
+// const CHAINCODE_NAME = process.env.CHAINCODE_NAME || 'supplychain';
+
+// // Helper: build gateway connection
+// async function getContract() {
+//   const ccpJSON = fs.readFileSync(CCP_PATH, 'utf8');
+//   const ccp = JSON.parse(ccpJSON);
+
+//   const wallet = await Wallets.newFileSystemWallet(WALLET_PATH);
+
+//   const identity = await wallet.get(IDENTITY_LABEL);
+//   if (!identity) {
+//     throw new Error(`Identity ${IDENTITY_LABEL} not found in wallet at ${WALLET_PATH}`);
+//   }
+
+//   const gateway = new Gateway();
+//   await gateway.connect(ccp, {
+//     wallet,
+//     identity: IDENTITY_LABEL,
+//     discovery: { enabled: true, asLocalhost: true } // set asLocalhost according to your environment
+//   });
+
+//   const network = await gateway.getNetwork(CHANNEL_NAME);
+//   const contract = network.getContract(CHAINCODE_NAME);
+
+//   // return both contract & gateway so caller can disconnect
+//   return { contract, gateway };
+// }
+
+// // ---------- Enroll Admin ----------
+// app.post('/enrollAdmin', async (req, res) => {
+//   try {
+//     // load connection profile
+//     const ccpJSON = fs.readFileSync(CCP_PATH, 'utf8');
+//     const ccp = JSON.parse(ccpJSON);
+
+//     // determine CA and org MSP from CCP
+//     const caName = Object.keys(ccp.certificateAuthorities)[0];
+//     const caInfo = ccp.certificateAuthorities[caName];
+//     const ca = new FabricCAServices(caInfo.url, { trustedRoots: caInfo.tlsCACerts?.pem || '', verify: false }, caInfo.caName);
+
+//     const orgName = Object.keys(ccp.organizations)[0];
+//     const orgMsp = ccp.organizations[orgName].mspid;
+
+//     const wallet = await Wallets.newFileSystemWallet(WALLET_PATH);
+
+//     const adminExists = await wallet.get('admin');
+//     if (adminExists) {
+//       return res.status(200).send('Admin already enrolled');
+//     }
+
+//     // NOTE: test-network default admin credentials: enrollmentID=admin, enrollmentSecret=adminpw
+//     const enrollment = await ca.enroll({ enrollmentID: 'admin', enrollmentSecret: 'adminpw' });
+
+//     const identity = {
+//       credentials: {
+//         certificate: enrollment.certificate,
+//         privateKey: enrollment.key.toBytes()
+//       },
+//       mspId: orgMsp,
+//       type: 'X.509'
+//     };
+
+//     await wallet.put('admin', identity);
+//     return res.status(200).send('Admin enrolled');
+//   } catch (err) {
+//     console.error('enrollAdmin error:', err);
+//     return res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- Register Role (register & enroll an identity named as `role`) ----------
+// app.post('/registerRole/:role', async (req, res) => {
+//   try {
+//     const role = req.params.role;
+//     if (!role) return res.status(400).send('role is required in path');
+
+//     // load CCP
+//     const ccpJSON = fs.readFileSync(CCP_PATH, 'utf8');
+//     const ccp = JSON.parse(ccpJSON);
+
+//     const caName = Object.keys(ccp.certificateAuthorities)[0];
+//     const caInfo = ccp.certificateAuthorities[caName];
+//     const ca = new FabricCAServices(caInfo.url, { trustedRoots: caInfo.tlsCACerts?.pem || '', verify: false }, caInfo.caName);
+
+//     const wallet = await Wallets.newFileSystemWallet(WALLET_PATH);
+
+//     // if identity with label 'role' exists, return
+//     if (await wallet.get(role)) {
+//       return res.status(200).send(`Identity for '${role}' already exists in wallet`);
+//     }
+
+//     // ensure admin is present
+//     const adminIdentity = await wallet.get('admin');
+//     if (!adminIdentity) {
+//       return res.status(400).send('Admin identity not found in wallet. Run enrollAdmin first.');
+//     }
+
+//     // get admin user context from wallet provider
+//     const provider = wallet.getProviderRegistry().getProvider(adminIdentity.type);
+//     const adminUser = await provider.getUserContext(adminIdentity, 'admin');
+
+//     // Register the role identity with CA
+//     // NOTE: use a non-reserved attribute name 'role' (not 'hf.Role')
+//     const secret = await ca.register({
+//       affiliation: 'org1.department1', // adjust affiliation as needed
+//       enrollmentID: role,
+//       role: 'client',
+//       attrs: [{ name: 'role', value: role, ecert: true }]
+//     }, adminUser);
+
+//     // Enroll registered identity (request the same 'role' attribute)
+//     const enrollment = await ca.enroll({
+//       enrollmentID: role,
+//       enrollmentSecret: secret,
+//       attr_reqs: [{ name: 'role', optional: false }]
+//     });
+
+//     // compute org MSP
+//     const orgName = Object.keys(ccp.organizations)[0];
+//     const orgMsp = ccp.organizations[orgName].mspid;
+
+//     const identity = {
+//       credentials: {
+//         certificate: enrollment.certificate,
+//         privateKey: enrollment.key.toBytes()
+//       },
+//       mspId: orgMsp,
+//       type: 'X.509'
+//     };
+
+//     await wallet.put(role, identity);
+//     return res.status(200).send(`Role identity '${role}' registered and enrolled`);
+//   } catch (err) {
+//     console.error('registerRole error:', err);
+//     return res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- RegisterUser ----------
+// app.post('/registerUser', async (req, res) => {
+//   const { id, name, role } = req.body;
+//   if (!id || !name || !role)
+//     return res.status(400).json({ error: 'id, name, and role are required in body' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+
+//     console.log(`→ Submitting RegisterUser transaction for ID: ${id}`);
+//     await contract.submitTransaction('RegisterUser', id, name, role);
+
+//     await gw.disconnect();
+//     console.log(`✅ User ${id} registered successfully`);
+//     res.json({ status: 'ok', message: `User ${id} registered successfully` });
+//   } catch (err) {
+//     console.error('❌ RegisterUser error:', err);
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- CreateProduct ----------
+// app.post('/createProduct', async (req, res) => {
+//   const { creatorID, id, name, description, owner, status, quantity } = req.body;
+//   if (!creatorID || !id || !name || !owner || quantity == null) return res.status(400).json({ error: 'creatorID,id,name,owner,quantity required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     const qStr = String(quantity);
+//     await contract.submitTransaction('CreateProduct', creatorID, id, name, description || '', owner, status || '', qStr);
+//     await gw.disconnect();
+//     res.json({ status: 'ok', message: `Product ${id} created` });
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- GetProduct ----------
+// app.get('/getProduct', async (req, res) => {
+//   const { requesterId, id } = req.query;
+//   if (!requesterId || !id) return res.status(400).json({ error: 'requesterId and id query params required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     const resultBytes = await contract.evaluateTransaction('GetProduct', requesterId, id);
+//     await gw.disconnect();
+//     const result = JSON.parse(resultBytes.toString());
+//     res.json(result);
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- GetAllProducts ----------
+// app.get('/getAllProducts', async (req, res) => {
+//   const { requesterId } = req.query;
+//   if (!requesterId) return res.status(400).json({ error: 'requesterId query param required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     const resultBytes = await contract.evaluateTransaction('GetAllProducts', requesterId);
+//     await gw.disconnect();
+//     const result = JSON.parse(resultBytes.toString());
+//     res.json(result);
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- CreateOrder ----------
+// app.post('/createOrder', async (req, res) => {
+//   const { callerId, orderID, productID, quantity, buyer, seller, status } = req.body;
+//   if (!callerId || !orderID || !productID || quantity == null || !buyer || !seller) return res.status(400).json({ error: 'callerId,orderID,productID,quantity,buyer,seller required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     await contract.submitTransaction('CreateOrder', callerId, orderID, productID, String(quantity), buyer, seller, status || '');
+//     await gw.disconnect();
+//     res.json({ status: 'ok', message: `Order ${orderID} created` });
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- UpdateOrderStatus ----------
+// app.post('/updateOrderStatus', async (req, res) => {
+//   const { callerId, orderID, status } = req.body;
+//   if (!callerId || !orderID || !status) return res.status(400).json({ error: 'callerId,orderID,status required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     await contract.submitTransaction('UpdateOrderStatus', callerId, orderID, status);
+//     await gw.disconnect();
+//     res.json({ status: 'ok', message: `Order ${orderID} status updated to ${status}` });
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- UpdateStock ----------
+// app.post('/updateStock', async (req, res) => {
+//   const { callerId, orderID } = req.body;
+//   if (!callerId || !orderID) return res.status(400).json({ error: 'callerId,orderID required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     await contract.submitTransaction('UpdateStock', callerId, orderID);
+//     await gw.disconnect();
+//     res.json({ status: 'ok', message: `Stock updated for order ${orderID}` });
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- GetAllOrders ----------
+// app.get('/getAllOrders', async (req, res) => {
+//   const { callerId } = req.query;
+//   if (!callerId) return res.status(400).json({ error: 'callerId query param required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     const resultBytes = await contract.evaluateTransaction('GetAllOrders', callerId);
+//     await gw.disconnect();
+//     const result = JSON.parse(resultBytes.toString());
+//     res.json(result);
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- GetOrder ----------
+// app.get('/getOrder', async (req, res) => {
+//   const { callerId, orderID } = req.query;
+//   if (!callerId || !orderID) return res.status(400).json({ error: 'callerId and orderID query params required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     const resultBytes = await contract.evaluateTransaction('GetOrder', callerId, orderID);
+//     await gw.disconnect();
+//     const result = JSON.parse(resultBytes.toString());
+//     res.json(result);
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// // ---------- GetUser ----------
+// app.get('/getUser', async (req, res) => {
+//   const { id } = req.query;
+//   if (!id) return res.status(400).json({ error: 'id query param required' });
+
+//   let gw;
+//   try {
+//     const { contract, gateway } = await getContract();
+//     gw = gateway;
+//     const resultBytes = await contract.evaluateTransaction('GetUser', id);
+//     await gw.disconnect();
+//     const result = JSON.parse(resultBytes.toString());
+//     res.json(result);
+//   } catch (err) {
+//     if (gw) await gw.disconnect();
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+// const PORT = process.env.PORT || 3000;
+// app.listen(PORT, () => {
+//   console.log(`Supply-chain test server listening on port ${PORT}`);
+//   console.log(`Using connection profile: ${CCP_PATH}`);
+// });
