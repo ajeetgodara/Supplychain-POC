@@ -1,6 +1,6 @@
 export const ROLES = [
   'manufacturer',
-  'wholeseller',
+  'wholesaler',
   'retailer',
   'buyer',
   'courier',

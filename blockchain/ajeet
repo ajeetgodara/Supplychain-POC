@@ -14,7 +14,7 @@
 // type User struct {
 //     ID   string `json:"ID"`
 //     Name string `json:"Name"`
-//     Role string `json:"Role"` // e.g., Manufacturer, Wholeseller, Retailer, Buyer, Courier
+//     Role string `json:"Role"` // e.g., Manufacturer, wholesaler, Retailer, Buyer, Courier
 // }
 
 // type Product struct {
@@ -125,7 +125,7 @@
 //     }
 
 //     role := requester.Role
-//     if role != "manufacturer" && role != "wholeseller" && role != "retailer" && role != "buyer" && role != "courier" {
+//     if role != "manufacturer" && role != "wholesaler" && role != "retailer" && role != "buyer" && role != "courier" {
 //         return nil, fmt.Errorf("Unauthorized access to product information")
 //     }
 
@@ -163,7 +163,7 @@
 //     }
 
 //     role := requester.Role
-//     if role != "manufacturer" && role != "wholeseller" && role != "retailer" && role != "buyer" && role != "courier" {
+//     if role != "manufacturer" && role != "wholesaler" && role != "retailer" && role != "buyer" && role != "courier" {
 //         return nil, fmt.Errorf("Unauthorized access to product information")
 //     }
 
@@ -207,7 +207,7 @@
 //     }
 
 //     callerRole := caller.Role
-//     if callerRole != "wholeseller" && callerRole != "retailer" && callerRole != "buyer" {
+//     if callerRole != "wholesaler" && callerRole != "retailer" && callerRole != "buyer" {
 //         return fmt.Errorf("Unauthorized access to create order")
 //     }
 
@@ -365,7 +365,7 @@
 //     }
 
 //     role := caller.Role
-//     if role != "manufacturer" && role != "buyer" && role != "wholeseller" && role != "retailer" && role != "courier" {
+//     if role != "manufacturer" && role != "buyer" && role != "wholesaler" && role != "retailer" && role != "courier" {
 //         return nil, fmt.Errorf("Only participants with valid roles can view orders")
 //     }
 
@@ -389,7 +389,7 @@
 
 //         if role == "manufacturer" ||
 //             (role == "buyer" && order.Buyer == callerId) ||
-//             ((role == "wholeseller" || role == "retailer") && order.Seller == callerId) {
+//             ((role == "wholesaler" || role == "retailer") && order.Seller == callerId) {
 //             orders = append(orders, &order)
 //         }
 //     }
@@ -412,7 +412,7 @@
 //     }
 
 //     role := caller.Role
-//     if role != "manufacturer" && role != "buyer" && role != "wholeseller" && role != "retailer" && role != "courier" {
+//     if role != "manufacturer" && role != "buyer" && role != "wholesaler" && role != "retailer" && role != "courier" {
 //         return nil, fmt.Errorf("Only participants with valid roles can view orders")
 //     }
 
@@ -431,7 +431,7 @@
 //     }
 
 //     if role == "manufacturer" || (role == "buyer" && order.Buyer == callerId) ||
-//         ((role == "wholeseller" || role == "retailer") && order.Seller == callerId) {
+//         ((role == "wholesaler" || role == "retailer") && order.Seller == callerId) {
 //         return &order, nil
 //     }
 

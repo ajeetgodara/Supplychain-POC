@@ -3,38 +3,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
 )
-
-type SmartContract struct {
-	contractapi.Contract
-}
-
-type User struct {
-	ID   string `json:"ID"`
-	Name string `json:"Name"`
-	Role string `json:"Role"`
-}
-
-type Product struct {
-	ID          string `json:"ID"`
-	Name        string `json:"Name"`
-	Description string `json:"Description"`
-	Owner       string `json:"Owner"`
-	Status      string `json:"Status"`
-	Quantity    int    `json:"Quantity"`
-}
-
-type Order struct {
-	OrderID   string `json:"OrderID"`
-	ProductID string `json:"ProductID"`
-	Quantity  int    `json:"Quantity"`
-	Buyer     string `json:"Buyer"`
-	Seller    string `json:"Seller"`
-	Status    string `json:"Status"`
-	Courier   string `json:"Courier"` // Assigned courier ID
-}
 
 // Get user by ID
 func (s *SmartContract) GetUser(ctx contractapi.TransactionContextInterface, id string) (*User, error) {
@@ -52,53 +24,46 @@ func (s *SmartContract) GetUser(ctx contractapi.TransactionContextInterface, id 
 	return &user, nil
 }
 
-// Check buyer-seller pair based on roles
-func validPair(buyerRole, sellerRole string) bool {
-	switch buyerRole {
-	case "wholeseller":
-		return sellerRole == "manufacturer"
-	case "retailer":
-		return sellerRole == "wholeseller"
-	case "buyer":
-		return sellerRole == "retailer"
-	default:
-		return false
-	}
-}
-
 func (s *SmartContract) RegisterUser(ctx contractapi.TransactionContextInterface, name, role string) (string, error) {
 
-	// Counter for user IDs
-	counterbytes, err := ctx.GetStub().GetState("userCounter")
+	// Get prefix from separate func
+	prefix, err := getPrefixByRole(role)
 	if err != nil {
 		return "", err
-
 	}
+
+	// Role-based counter key
+	counterKey := "userCounter_" + role
+
+	counterBytes, err := ctx.GetStub().GetState(counterKey)
+	if err != nil {
+		return "", err
+	}
+
 	var counter int
-	if counterbytes == nil {
+	if counterBytes == nil {
 		counter = 1
 	} else {
-		_ = json.Unmarshal(counterbytes, &counter)
+		_ = json.Unmarshal(counterBytes, &counter)
 		counter++
 	}
-	newCounterBytes, _ := json.Marshal(counter)
-	_ = ctx.GetStub().PutState("userCounter", newCounterBytes)
 
-	id := fmt.Sprintf("U%d", counter)
+	// Generate ID
+	id := fmt.Sprintf("%s%d", prefix, counter)
 
 	exists, err := ctx.GetStub().GetState("user_" + id)
 	if err != nil {
 		return "", err
 	}
 	if exists != nil {
-		return "", fmt.Errorf("User %s already exists", id)
+		return "", fmt.Errorf("user %s already exists", id)
 	}
-
 	user := User{
 		ID:   id,
 		Name: name,
 		Role: role,
 	}
+
 	userJSON, err := json.Marshal(user)
 	if err != nil {
 		return "", err
@@ -107,6 +72,9 @@ func (s *SmartContract) RegisterUser(ctx contractapi.TransactionContextInterface
 	if err != nil {
 		return "", err
 	}
+	newCounterBytes, _ := json.Marshal(counter)
+	_ = ctx.GetStub().PutState(counterKey, newCounterBytes)
+
 	return id, nil
 }
 
@@ -143,6 +111,41 @@ func (s *SmartContract) CreateProduct(ctx contractapi.TransactionContextInterfac
 	return productID, nil
 }
 
+// UpdateStock allows the manufacturer to update the stock of their product
+func (s *SmartContract) UpdateStock(ctx contractapi.TransactionContextInterface, manufacturerID, productID string, quantityToAdd int) error {
+	manufacturer, err := s.GetUser(ctx, manufacturerID)
+	if err != nil {
+		return err
+	}
+	if manufacturer.Role != "manufacturer" {
+		return fmt.Errorf("Only manufacturers can update stock")
+	}
+
+	productKey := "product_" + productID + "_owner_" + manufacturerID
+	productBytes, err := ctx.GetStub().GetState(productKey)
+	if err != nil {
+		return err
+	}
+	if productBytes == nil {
+		return fmt.Errorf("Product %s does not exist or you are not the owner", productID)
+	}
+
+	var product Product
+	err = json.Unmarshal(productBytes, &product)
+	if err != nil {
+		return err
+	}
+
+	// Update quantity
+	product.Quantity += quantityToAdd
+	if product.Quantity < 0 {
+		return fmt.Errorf("Stock cannot be negative")
+	}
+
+	updatedProductBytes, _ := json.Marshal(product)
+	return ctx.GetStub().PutState(productKey, updatedProductBytes)
+}
+
 // Get all products visible to requester based on role
 func (s *SmartContract) GetAllProducts(ctx contractapi.TransactionContextInterface, requesterID string) ([]*Product, error) {
 	requester, err := s.GetUser(ctx, requesterID)
@@ -175,9 +178,9 @@ func (s *SmartContract) GetAllProducts(ctx contractapi.TransactionContextInterfa
 
 		if requester.Role == "manufacturer" && p.Owner == requester.ID {
 			products = append(products, &p)
-		} else if requester.Role == "wholeseller" && ownerUser.Role == "manufacturer" {
+		} else if requester.Role == "wholesaler" && ownerUser.Role == "manufacturer" {
 			products = append(products, &p)
-		} else if requester.Role == "retailer" && ownerUser.Role == "wholeseller" {
+		} else if requester.Role == "retailer" && ownerUser.Role == "wholesaler" {
 			products = append(products, &p)
 		} else if requester.Role == "buyer" && ownerUser.Role == "retailer" {
 			products = append(products, &p)
@@ -185,6 +188,33 @@ func (s *SmartContract) GetAllProducts(ctx contractapi.TransactionContextInterfa
 	}
 
 	return products, nil
+}
+
+// GetAllCouriers returns all users with role 'courier'
+func (s *SmartContract) GetAllCouriers(ctx contractapi.TransactionContextInterface) ([]*User, error) {
+	iterator, err := ctx.GetStub().GetStateByRange("user_", "user_~")
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user range: %v", err)
+	}
+	defer iterator.Close()
+
+	var couriers []*User
+	for iterator.HasNext() {
+		kv, err := iterator.Next()
+		if err != nil {
+			return nil, fmt.Errorf("failed to iterate users: %v", err)
+		}
+
+		var u User
+		if err := json.Unmarshal(kv.Value, &u); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal user: %v", err)
+		}
+
+		if u.Role == "courier" {
+			couriers = append(couriers, &u)
+		}
+	}
+	return couriers, nil
 }
 
 // Buyer creates an order only for themselves
@@ -206,7 +236,7 @@ func (s *SmartContract) CreateOrder(ctx contractapi.TransactionContextInterface,
 	}
 
 	if !validPair(buyer.Role, seller.Role) {
-		return "", fmt.Errorf("Invalid Buyer-Seller role pair")
+		return "", fmt.Errorf("Roles not permitted")
 	}
 
 	sellerProductKey := "product_" + productID + "_owner_" + sellerID
@@ -231,12 +261,13 @@ func (s *SmartContract) CreateOrder(ctx contractapi.TransactionContextInterface,
 
 	// Set order status as "Ordered"
 	order := Order{
-		OrderID:   orderID,
-		ProductID: productID,
-		Quantity:  quantity,
-		Buyer:     callerID,
-		Seller:    sellerID,
-		Status:    "Ordered",
+		OrderID:     orderID,
+		ProductID:   productID,
+		ProductName: product.Name,
+		Quantity:    quantity,
+		Buyer:       callerID,
+		Seller:      sellerID,
+		Status:      "Ordered",
 	}
 	orderBytes, _ := json.Marshal(order)
 	err = ctx.GetStub().PutState("order_"+orderID, orderBytes)
@@ -378,6 +409,45 @@ func (s *SmartContract) GetOrder(ctx contractapi.TransactionContextInterface, ca
 	return &o, nil
 }
 
+// GetOrderHistory returns the full lifecycle history of an order
+func (s *SmartContract) GetOrderHistory(ctx contractapi.TransactionContextInterface, orderID string) ([]map[string]interface{}, error) {
+	resultsIterator, err := ctx.GetStub().GetHistoryForKey("order_" + orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer resultsIterator.Close()
+
+	var history []map[string]interface{}
+	for resultsIterator.HasNext() {
+		response, err := resultsIterator.Next()
+		if err != nil {
+			return nil, err
+		}
+
+		var order Order
+		if len(response.Value) > 0 {
+			err = json.Unmarshal(response.Value, &order)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		// Convert UTC to IST (UTC+5:30)
+		loc, _ := time.LoadLocation("Asia/Kolkata")
+		timestamp := response.Timestamp.AsTime().In(loc).Format("2006-01-02 15:04:05")
+
+		record := map[string]interface{}{
+			"txId":      response.TxId,
+			"order":     order,
+			"timestamp": timestamp,
+			"isDelete":  response.IsDelete,
+		}
+		history = append(history, record)
+	}
+
+	return history, nil
+}
+
 func (s *SmartContract) GetMyStock(ctx contractapi.TransactionContextInterface, callerID string) ([]*Product, error) {
 
 	caller, err := s.GetUser(ctx, callerID)
@@ -414,15 +484,4 @@ func (s *SmartContract) GetMyStock(ctx contractapi.TransactionContextInterface, 
 	}
 
 	return products, nil
-}
-
-func main() {
-	chaincode, err := contractapi.NewChaincode(new(SmartContract))
-	if err != nil {
-		fmt.Printf("Error create supply chain chaincode: %s", err.Error())
-		return
-	}
-	if err := chaincode.Start(); err != nil {
-		fmt.Printf("Error starting supply chain chaincode: %s", err.Error())
-	}
 }

@@ -5,15 +5,21 @@ const FabricCAServices = require('fabric-ca-client');
 const fs = require('fs');
 const path = require('path');
 const { Gateway, Wallets } = require('fabric-network');
-const {v4: uuidv4} = require('uuid');
+const { v4: uuidv4 } = require('uuid');
+const PDFDocument = require('pdfkit');
 
 const app = express();
 
-// Allow the Vite frontend (or value from CORS_ORIGIN) to talk to this API
+console.log('Starting server.js');
+process.on('exit', code => console.log('Process exit', code));
+process.on('uncaughtException', err => { console.error('uncaughtException', err); process.exit(1); });
+process.on('unhandledRejection', reason => { console.error('unhandledRejection', reason); });
+
+// Allow the Vite frontend to talk to this API
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
-    credentials: false,
+    origin: true, // Allow any origin
+    credentials: true,
   })
 );
 
@@ -22,8 +28,55 @@ app.use(bodyParser.json());
 const CCP_PATH = process.env.CCP_PATH || path.resolve(__dirname, 'connection-org1.json');
 const WALLET_PATH = process.env.WALLET_PATH || path.resolve(__dirname, 'wallet');
 const IDENTITY_LABEL = process.env.IDENTITY_LABEL || 'admin';
-const CHANNEL_NAME = process.env.CHANNEL_NAME || 'bkumar';
+const CHANNEL_NAME = process.env.CHANNEL_NAME || 'ajeetk';
 const CHAINCODE_NAME = process.env.CHAINCODE_NAME || 'supplychain';
+
+
+function extractFabricError(err) {
+  // 1. Convert the entire error object to a string to search recursively
+  const errString = JSON.stringify(err, Object.getOwnPropertyNames(err));
+
+  // 2. Search for specific chaincode error patterns in the string
+
+  // NEW: Generic Pattern for ANY chaincode error
+  // Captures any text after "message=" that isn't "No valid responses..."
+  // Stops at newline, "peer=", or quote.
+  // This handles: "message=Insufficient stock...", "message=Order not found...", "message=Access denied...", etc.
+  const genericMatch = errString.match(/(?:status=\d+, )?message=(?!No valid responses)(.+?)(?:\\n|\\\\n|peer=|"|$)/);
+  if (genericMatch && genericMatch[1]) {
+    return genericMatch[1].split('peer=')[0].trim();
+  }
+
+  // Pattern: "transaction returned with failure: <message>"
+  const failureMatch = errString.match(/transaction returned with failure:\s*([^"]+)/);
+  if (failureMatch && failureMatch[1]) {
+    return failureMatch[1].replace(/\\"/g, '"').replace(/\\n/g, '\n').trim();
+  }
+
+  // Pattern: "chaincode response 500, <message>"
+  const responseMatch = errString.match(/chaincode response 500,\s*([^"]+)/);
+  if (responseMatch && responseMatch[1]) {
+    return responseMatch[1].trim();
+  }
+
+  // 3. Fallback to existing logic if regex fails
+  let errorMessage = err.message || 'Transaction failed due to blockchain validation error';
+
+  // If it's the generic "No valid responses" error, but we couldn't find the specific reason above,
+  // try to provide a better hint based on the context or just clean it up.
+  if (errorMessage.includes('no valid responses from any peers')) {
+    // Sometimes the useful info is in err.errors[0].message
+    if (err.errors && Array.isArray(err.errors) && err.errors.length > 0) {
+      if (err.errors[0].message) {
+        return err.errors[0].message.replace(/^transaction returned with failure:\s*/i, '');
+      }
+    }
+    return "Consensus failed. This usually means the input data violated business rules (e.g., insufficient stock, invalid state).";
+  }
+
+  return errorMessage;
+}
+
 
 // Helper: connect to contract
 async function getContract() {
@@ -72,8 +125,7 @@ app.post('/enrollAdmin', async (req, res) => {
     await wallet.put('admin', identity);
     res.send('Admin enrolled');
   } catch (err) {
-    console.error('enrollAdmin error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: extractFabricError(err) });
   }
 });
 
@@ -125,10 +177,10 @@ app.post('/registerRole/:role', async (req, res) => {
     await wallet.put(role, identity);
     res.send(`✅ Role '${role}' registered and enrolled`);
   } catch (err) {
-    console.error('❌ registerRole error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: extractFabricError(err) });
   }
 });
+
 
 // for if get MVCC error during(race conditions) in  RegisterUser(With Counter)
 async function submitWithRetry(contract, fnName, args, retries = 5, delay = 200) {
@@ -168,10 +220,10 @@ app.post('/registerUser', async (req, res) => {
     const { contract, gateway } = await getContract();
     gw = gateway;
     const result = await submitWithRetry(contract, 'RegisterUser', [name, role]);
-    const userID = result.toString(); 
+    const userID = result.toString();
 
     await gw.disconnect();
-    
+
     res.json({
       status: 'ok',
       id: userID,
@@ -179,7 +231,7 @@ app.post('/registerUser', async (req, res) => {
     });
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: extractFabricError(err) });
   }
 });
 
@@ -197,7 +249,7 @@ app.get('/getUser', async (req, res) => {
     res.json(JSON.parse(result.toString()));
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: extractFabricError(err) });
   }
 });
 
@@ -224,10 +276,34 @@ app.post('/createProduct', async (req, res) => {
       String(quantity)
     );
     await gw.disconnect();
-    res.json({ status: 'ok',id: productID, message: `Product ${productID} created` });
+    res.json({ status: 'ok', id: productID, message: `Product ${productID} created` });
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: extractFabricError(err) });
+  }
+});
+
+// ---------- UpdateStock ----------
+app.post('/updateStock', async (req, res) => {
+  const { callerId, productID, quantity } = req.body;
+  if (!callerId || !productID || quantity == null)
+    return res.status(400).json({ error: 'callerId, productID, quantity required' });
+
+  let gw;
+  try {
+    const { contract, gateway } = await getContract();
+    gw = gateway;
+    await contract.submitTransaction(
+      'UpdateStock',
+      callerId,
+      productID,
+      String(quantity)
+    );
+    await gw.disconnect();
+    res.json({ status: 'ok', message: `Stock updated for product ${productID}` });
+  } catch (err) {
+    if (gw) await gw.disconnect();
+    res.status(400).json({ error: extractFabricError(err) });
   }
 });
 
@@ -245,13 +321,17 @@ app.get('/getAllProducts', async (req, res) => {
     res.json(JSON.parse(result.toString()));
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    // res.status(400).json({ error: extractFabricError(err) });
+    // Return empty list if chaincode errors (e.g. no orders found / new user)
+    // instead of throwing 400 to frontend
+    console.warn("GetAllOrders failed, returning empty list:", err.message);
+    res.json([]);
   }
 });
 
 // ---------- CreateOrder ----------
 app.post('/createOrder', async (req, res) => {
-  const { callerId, productID,seller ,quantity} = req.body;
+  const { callerId, productID, seller, quantity } = req.body;
   if (!callerId || !productID || !seller || quantity == null)
     return res.status(400).json({ error: 'callerId,productID,seller,quantity required' });
 
@@ -276,7 +356,9 @@ app.post('/createOrder', async (req, res) => {
     res.json({ status: 'ok', orderId: orderID, message: `Order ${orderID} created` });
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    console.error('CreateOrder error:', err.message);
+    console.error('Full error object:', JSON.stringify(err, Object.getOwnPropertyNames(err), 2));
+    res.status(400).json({ error: extractFabricError(err) });
   }
 });
 
@@ -295,7 +377,7 @@ app.post('/assignCourier', async (req, res) => {
     res.json({ status: 'ok', message: `Courier ${courierID} assigned to order ${orderID}` });
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: extractFabricError(err) });
   }
 });
 
@@ -314,7 +396,7 @@ app.post('/confirmDelivery', async (req, res) => {
     res.json({ status: 'ok', message: `Order ${orderID} marked as ${status}` });
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: extractFabricError(err) });
   }
 });
 
@@ -332,7 +414,10 @@ app.get('/getAllOrders', async (req, res) => {
     res.json(JSON.parse(result.toString()));
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    // Return empty list if chaincode errors (e.g. no orders found / new user)
+    // instead of throwing 400 to frontend
+    console.warn("GetAllOrders failed, returning empty list:", err.message);
+    res.json([]);
   }
 });
 
@@ -351,7 +436,7 @@ app.get('/getOrder', async (req, res) => {
     res.json(JSON.parse(result.toString()));
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: extractFabricError(err) });
   }
 });
 
@@ -369,13 +454,269 @@ app.get('/getMyStock', async (req, res) => {
     res.json(JSON.parse(result.toString()));
   } catch (err) {
     if (gw) await gw.disconnect();
-    res.status(500).json({ error: err.message });
+    // res.status(400).json({ error: extractFabricError(err) });
+    console.warn("GetMyStock failed, returning empty list:", err.message);
+    res.json([]);
+  }
+});
+
+// ---------- GetOrderHistory ----------
+app.get('/getOrderHistory', async (req, res) => {
+  const { orderID } = req.query;
+  if (!orderID) return res.status(400).json({ error: 'orderID required' });
+
+  let gw;
+  try {
+    const { contract, gateway } = await getContract();
+    gw = gateway;
+    const result = await contract.evaluateTransaction('GetOrderHistory', orderID);
+    await gw.disconnect();
+    res.json(JSON.parse(result.toString()));
+  } catch (err) {
+    if (gw) await gw.disconnect();
+    res.status(400).json({ error: extractFabricError(err) });
+  }
+});
+
+// ---------- Download Invoice ----------
+app.get('/downloadInvoice', async (req, res) => {
+  const { callerId, orderID } = req.query;
+  if (!callerId || !orderID)
+    return res.status(400).json({ error: 'callerId and orderID required' });
+
+  let gw;
+  try {
+    const { contract, gateway } = await getContract();
+    gw = gateway;
+
+    // Get Order Details
+    const orderBuffer = await contract.evaluateTransaction('GetOrder', callerId, orderID);
+    const order = JSON.parse(orderBuffer.toString());
+
+    // Get Product Details
+    const productBuffer = await contract.evaluateTransaction('GetAllProducts', callerId);
+    const products = JSON.parse(productBuffer.toString());
+    const product = products.find(p => (p.ID || p.id) === order.ProductID) || { Name: 'Unknown Product' };
+
+    await gw.disconnect();
+
+    const doc = new PDFDocument({
+      margin: 50,
+      size: 'A4'
+    });
+
+    // Set headers for PDF download
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename=Invoice-${orderID}.pdf`);
+
+    doc.pipe(res);
+
+    // Define colors (B&W only)
+    const black = '#000000';
+    const darkGray = '#333333';
+    const mediumGray = '#666666';
+    const lightGray = '#999999';
+    const bgGray = '#F5F5F5';
+    const white = '#FFFFFF';
+
+    // Header with black background
+    doc.rect(0, 0, 612, 120).fill(black);
+
+    // Company Logo/Name
+    doc.fillColor(white)
+      .fontSize(32)
+      .font('Helvetica-Bold')
+      .text('ChainTrace', 50, 40);
+
+    doc.fillColor(lightGray)
+      .fontSize(11)
+      .font('Helvetica')
+      .text('Blockchain-Verified Supply Chain', 50, 75);
+
+    // Invoice Title
+    doc.fillColor(white)
+      .fontSize(28)
+      .font('Helvetica-Bold')
+      .text('INVOICE', 400, 45, { align: 'right', width: 150 });
+
+    // Reset position after header
+    doc.fillColor(black);
+    let yPos = 150;
+
+    // Invoice Info Box
+    doc.rect(50, yPos, 250, 80).fillAndStroke(bgGray, mediumGray);
+    doc.fillColor(black)
+      .fontSize(10)
+      .font('Helvetica-Bold')
+      .text('Invoice Details', 60, yPos + 15);
+
+    doc.fontSize(9)
+      .font('Helvetica')
+      .fillColor(mediumGray)
+      .text('Order ID:', 60, yPos + 35)
+      .fillColor(black)
+      .text(orderID, 110, yPos + 35);
+
+    doc.fillColor(mediumGray)
+      .text('Date:', 60, yPos + 50)
+      .fillColor(black)
+      .text(new Date().toLocaleDateString('en-IN', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+      }), 110, yPos + 50);
+
+    // Status Badge (B&W - all statuses use same gray)
+    doc.roundedRect(320, yPos + 15, 230, 35, 5)
+      .fillAndStroke(darkGray, darkGray);
+
+    doc.fillColor(white)
+      .fontSize(11)
+      .font('Helvetica-Bold')
+      .text('Status:', 330, yPos + 25);
+
+    doc.fontSize(14)
+      .text(order.Status.toUpperCase(), 380, yPos + 23);
+
+    yPos += 110;
+
+    // Participants Section
+    doc.fillColor(black)
+      .fontSize(14)
+      .font('Helvetica-Bold')
+      .text('Transaction Participants', 50, yPos);
+
+    yPos += 25;
+
+    // Participant Cards
+    const participants = [
+      { label: 'Buyer', value: order.Buyer, icon: '👤' },
+      { label: 'Seller', value: order.Seller, icon: '🏭' },
+      { label: 'Courier', value: order.Courier || 'Not Assigned', icon: '🚚' }
+    ];
+
+    participants.forEach((p, idx) => {
+      const xPos = 50 + (idx * 170);
+      doc.roundedRect(xPos, yPos, 160, 60, 5)
+        .fillAndStroke(white, mediumGray);
+
+      doc.fontSize(18)
+        .text(p.icon, xPos + 10, yPos + 15);
+
+      doc.fillColor(mediumGray)
+        .fontSize(9)
+        .font('Helvetica')
+        .text(p.label, xPos + 40, yPos + 15);
+
+      doc.fillColor(black)
+        .fontSize(11)
+        .font('Helvetica-Bold')
+        .text(p.value, xPos + 40, yPos + 32, { width: 110 });
+    });
+
+    yPos += 90;
+
+    // Order Items Section
+    doc.fillColor(black)
+      .fontSize(14)
+      .font('Helvetica-Bold')
+      .text('Order Items', 50, yPos);
+
+    yPos += 25;
+
+    // Table Header
+    doc.roundedRect(50, yPos, 500, 30, 5)
+      .fill(darkGray);
+
+    doc.fillColor(white)
+      .fontSize(10)
+      .font('Helvetica-Bold')
+      .text('Product', 65, yPos + 10)
+      .text('Product ID', 280, yPos + 10)
+      .text('Quantity', 470, yPos + 10);
+
+    yPos += 30;
+
+    // Table Row
+    doc.rect(50, yPos, 500, 50)
+      .fillAndStroke(white, mediumGray);
+
+    doc.fillColor(black)
+      .fontSize(11)
+      .font('Helvetica')
+      .text(product.Name || product.name || 'Unknown Product', 65, yPos + 18, { width: 200 });
+
+    doc.fontSize(9)
+      .fillColor(mediumGray)
+      .text(order.ProductID, 280, yPos + 18, { width: 170 });
+
+    doc.fontSize(12)
+      .fillColor(black)
+      .font('Helvetica-Bold')
+      .text(order.Quantity.toLocaleString(), 470, yPos + 18);
+
+    yPos += 80;
+
+    // Blockchain Verification Section
+    doc.roundedRect(50, yPos, 500, 60, 5)
+      .fill(bgGray);
+
+    doc.fontSize(20)
+      .fillColor(black)
+      .text('✓', 65, yPos + 18);
+
+    doc.fontSize(11)
+      .font('Helvetica-Bold')
+      .fillColor(black)
+      .text('Blockchain Verified Document', 95, yPos + 15);
+
+    doc.fontSize(9)
+      .font('Helvetica')
+      .fillColor(mediumGray)
+      .text('This invoice is cryptographically secured and verified on the ChainTrace blockchain.', 95, yPos + 32, { width: 440 });
+
+    doc.fontSize(8)
+      .text('All transaction details are immutable and auditable.', 95, yPos + 45, { width: 440 });
+
+    // Footer
+    yPos = 750;
+    doc.moveTo(50, yPos).lineTo(550, yPos).stroke(lightGray);
+
+    doc.fontSize(8)
+      .fillColor(lightGray)
+      .text('ChainTrace Supply Chain Management System', 50, yPos + 10, { align: 'center', width: 500 })
+      .text(`Generated on ${new Date().toLocaleString('en-IN')}`, 50, yPos + 22, { align: 'center', width: 500 });
+
+    doc.end();
+
+  } catch (err) {
+    if (gw) await gw.disconnect();
+    console.error("Invoice generation error:", err);
+    res.status(400).json({ error: extractFabricError(err) });
+  }
+});
+
+// ---------- GetAllCouriers ----------
+app.get('/getAllCouriers', async (req, res) => {
+  let gw;
+  try {
+    const { contract, gateway } = await getContract();
+    gw = gateway;
+    const result = await contract.evaluateTransaction('GetAllCouriers');
+    await gw.disconnect();
+    res.json(JSON.parse(result.toString()));
+  } catch (err) {
+    if (gw) await gw.disconnect();
+    res.status(400).json({ error: extractFabricError(err) });
   }
 });
 
 // ---------- Start Server ----------
 const PORT = process.env.PORT || 3009;
-app.listen(PORT, () => {
-  console.log(`SupplyChain API running on port ${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`SupplyChain API running on http://192.168.10.13:${PORT}`);
   console.log(`Using chaincode '${CHAINCODE_NAME}' on channel '${CHANNEL_NAME}'`);
 });
+
+// Keep the process alive
+setInterval(() => { }, 10000);

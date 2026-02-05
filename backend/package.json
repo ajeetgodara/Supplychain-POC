@@ -5,6 +5,7 @@
     "express": "^5.1.0",
     "fabric-ca-client": "^2.2.20",
     "fabric-network": "^2.2.20",
+    "pdfkit": "^0.17.2",
     "uuid": "^13.0.0"
   },
   "name": "backend",

@@ -10,7 +10,7 @@ import type {
   SuccessResponse,
 } from './types';
 
-const BASE_URL = import.meta.env.VITE_API_BASE ?? 'http://localhost:3009';
+const BASE_URL = import.meta.env.VITE_API_BASE ?? 'http://192.168.10.13:3009';
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${BASE_URL}${path}`, {

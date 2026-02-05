@@ -11,15 +11,15 @@ type SectionCardProps = {
 export function SectionCard({ title, subtitle, className, children }: SectionCardProps) {
   return (
     <section className={clsx('card', className)}>
-      <header className="mb-6 border-b-2 border-slate-200 pb-4">
+      <header className="mb-6 border-b border-gray-800 pb-4">
         <div className="flex items-center gap-3">
-          <div className="h-1 w-1 rounded-full bg-gradient-to-r from-blue-600 to-indigo-600"></div>
-          <h2 className="text-2xl font-bold bg-gradient-to-r from-slate-900 to-slate-700 bg-clip-text text-transparent">
+          <div className="h-1 w-1 rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]"></div>
+          <h2 className="text-2xl font-bold text-white">
             {title}
           </h2>
         </div>
         {subtitle ? (
-          <p className="mt-2 text-sm text-slate-600 font-medium">{subtitle}</p>
+          <p className="mt-2 text-sm text-gray-400 font-medium">{subtitle}</p>
         ) : null}
       </header>
       {children}
